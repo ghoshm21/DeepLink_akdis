@@ -1,0 +1,14 @@
+docker run \
+--name neo4j-investigation \
+-p 7474:7474 -p 7687:7687 \
+-d \
+-v $HOME/neo4j/data:/data \
+-v $HOME/neo4j/logs:/logs \
+--env NEO4J_AUTH=neo4j/password123 \
+neo4j:latest
+
+uv run python Neo4j_test/load_gexf_to_neo4j.py
+
+data/Trump_GreenLand/raw/Why_Trump_wants_Greenland_and_what_makes_it_so_imp.txt
+"Part of that is going to have to depend on Greenland.
+connection b/w label: Greenland and label: DOT&E conducting independent oversight of Golden Dome

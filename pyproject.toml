@@ -1,0 +1,39 @@
+[project]
+name = "deep-find-connections"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "trafilatura",
+    "rich>=13.0",
+    "questionary",
+    "networkx>=3.0",
+    "pyvis",
+    "google-generativeai",
+    "requests",
+    "pyyaml",
+    "wikipedia",
+    "ollama>=0.1.0",
+    "click>=8.0",
+    "unidecode>=1.4.0",
+    "gnews>=0.4.3",
+    "googlenewsdecoder>=0.1.7",
+    "ddgs>=9.10.0",
+    "curl-cffi>=0.14.0",
+    "playwright>=1.57.0",
+    "selenium>=4.40.0",
+    "google-genai>=1.60.0",
+    "python-dotenv>=1.2.1",
+    "sentence-transformers>=5.2.2",
+    "scikit-learn>=1.8.0",
+    "torch>=2.10.0",
+    "langgraph>=1.0.7",
+    "langchain>=1.2.8",
+    "langchain-google-genai>=4.2.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.2",
+]

@@ -1,0 +1,55 @@
+llm:
+  active_backend: "gemini"    # Set to "ollama" or "gemini"
+  
+  # Default Context Windows (Safe Limits for Chunking)
+  context_window:
+    "gemini-2.0-flash": 32000 # Cap for efficiency, though model supports 1M
+    "gemini-pro": 30000
+    "llama3": 8000
+    "mistral": 8000
+    "qwen2.5:32b": 32000
+    "default": 4000
+  
+  ollama:
+    model: "qwen2.5:32b"      # e.g. "llama3", "mistral", "qwen2.5:32b"
+  
+  gemini:
+    model: "gemini-2.0-flash"
+    api_key_env: "GOOGLE_API_KEY"
+
+project:
+  default_name: "apollo_soviet"
+  data_dir: "data"
+
+search:
+  max_results: 5
+  articles_to_download: 3
+  providers:
+    - "brave"         # Auto-enabled via Env, but good to be explicit
+    - "gdelt"         # The Global Wiretap
+    - "gnews"
+    - "rss"           # New! Checks feeds.yaml
+    - "wikipedia"
+    - "duckduckgo"
+    # - "google"
+
+analysis:
+  embedding_model: "intfloat/e5-large-v2" # High-precision model. Alternative: "all-mpnet-base-v2"
+  noise_keywords:
+    - "Heidekönigin"
+    - "Heidekö"
+    - "Mode"
+    - "Laden"
+    - "Showrooms"
+    - "Qualität"
+    - "Farbenspiel"
+    - "Kollektion"
+    - "唐老鸭"
+    - "Donald Duck"
+  
+  opposing_patterns:
+    - ["supports", "opposes"]
+    - ["helps", "harms"]
+    - ["benefits", "damages"]
+    - ["allies", "enemies"]
+    - ["cooperation", "conflict"]

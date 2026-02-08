@@ -1,0 +1,27 @@
+# Trusted RSS Feeds for Deep Connection Finder
+# The Scout scans these for keywords when 'rss' provider is enabled.
+
+feeds:
+  - name: "BBC World News"
+    url: "http://feeds.bbci.co.uk/news/world/rss.xml"
+
+  - name: "CNN World Edition"
+    url: "http://rss.cnn.com/rss/edition_world.rss"
+
+  - name: "Al Jazeera All News"
+    url: "https://www.aljazeera.com/xml/rss/all.xml"
+
+  - name: "NY Times World"
+    url: "https://rss.nytimes.com/services/xml/rss/nyt/World.xml"
+
+  - name: "The Guardian World"
+    url: "https://www.theguardian.com/world/rss"
+
+  - name: "France 24"
+    url: "https://www.france24.com/en/rss"
+
+  - name: "CBS World News"
+    url: "https://www.cbsnews.com/latest/rss/world"
+
+  - name: "Yahoo World News"
+    url: "https://news.yahoo.com/world/rss/"

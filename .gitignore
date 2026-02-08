@@ -1,0 +1,65 @@
+# --- Python & Environment ---
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.env
+.env.local
+
+# --- Distribution / Packaging ---
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# --- Data & Artifacts (Project Specific) ---
+# Ignore all project data by default to prevent leaking raw text or large graphs
+data/
+# Exception: Keep the example/template structure if needed (uncomment to track folder structure)
+# !data/.gitkeep
+
+# Temporary outputs
+serper/
+*.gexf
+*.html
+*.md
+!README.md
+!PROJECT_REQUIREMENTS.md
+!docs/*.md
+
+# --- Logs & Debugging ---
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# --- IDE & OS ---
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# --- Neo4j / Docker ---
+neo4j_data/
+neo4j_logs/
+
+# --- Testing ---
+.pytest_cache/
+.coverage
+htmlcov/

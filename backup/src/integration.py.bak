@@ -1,0 +1,266 @@
+"""
+Integration scripts for Deep Find Connections pipeline
+Includes: Incremental updates, Batch processing, Validation layer
+"""
+
+import networkx as nx
+from pathlib import Path
+from typing import List, Dict, Set, Optional
+import hashlib
+import json
+from datetime import datetime
+import logging
+import os
+import requests
+from src.config import get_llm_config, CONFIG
+from src.scout import Scout
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+
+# ============================================================================
+# 1. INCREMENTAL GRAPH UPDATER
+# ============================================================================
+
+class IncrementalGraphUpdater:
+    """
+    Updates graph incrementally instead of rebuilding from scratch
+    """
+    
+    def __init__(self, project_name="default"):
+        self.project_name = project_name
+        self.graph_path = Path(os.path.join("data", project_name, "graph", "knowledge_graph.gexf"))
+        self.cache_path = Path(os.path.join("data", project_name, "cache", "processed_entities.json"))
+        self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+        
+        # Load existing graph
+        if self.graph_path.exists():
+            self.G = nx.read_gexf(str(self.graph_path))
+            logger.info(f"📂 Loaded existing graph: {self.G.number_of_nodes()} nodes, {self.G.number_of_edges()} edges")
+        else:
+            self.G = nx.DiGraph()
+            logger.info("🆕 Created new graph")
+        
+        # Load processing cache
+        self.processed_entities = self._load_cache()
+    
+    def _load_cache(self) -> Dict[str, str]:
+        if self.cache_path.exists():
+            with open(self.cache_path, 'r') as f:
+                return json.load(f)
+        return {}
+    
+    def _save_cache(self):
+        with open(self.cache_path, 'w') as f:
+            json.dump(self.processed_entities, f, indent=2)
+    
+    def get_new_entities(self, all_entities: List[str]) -> List[str]:
+        existing_nodes = set(self.G.nodes())
+        # Also check cache to see if we processed it but it had no graph nodes? 
+        # For now, simplistic check against graph nodes
+        new_entities = [e for e in all_entities if e not in existing_nodes]
+        return new_entities
+    
+    def add_triples(self, triples: List[Dict], source_doc: str):
+        added_edges = 0
+        
+        for triple in triples:
+            source = triple['source']
+            target = triple['target']
+            relation = triple['relation']
+            evidence = triple.get('evidence', '')
+            
+            # Add nodes
+            self.G.add_node(source, label=source)
+            self.G.add_node(target, label=target)
+            
+            # Add edge
+            self.G.add_edge(
+                source, 
+                target,
+                label=relation,
+                title=evidence,
+                source_id=source_doc,
+                timestamp=datetime.now().isoformat()
+            )
+            added_edges += 1
+        
+        # Mark as processed
+        self.processed_entities[source_doc] = datetime.now().isoformat()
+        logger.info(f"✅ Added {added_edges} edges from {source_doc}")
+    
+    def save(self):
+        self.graph_path.parent.mkdir(parents=True, exist_ok=True)
+        nx.write_gexf(self.G, str(self.graph_path))
+        self._save_cache()
+        logger.info(f"💾 Saved graph to {self.graph_path}")
+
+
+# ============================================================================
+# 2. BATCH PROCESSOR FOR CARTOGRAPHER
+# ============================================================================
+
+class BatchCartographer:
+    """
+    Process multiple documents in batches to speed up extraction
+    """
+    
+    def __init__(self, backend=None, llm_model=None, batch_size: int = 5):
+        cfg = get_llm_config()
+        self.backend = backend or cfg["backend"]
+        self.model = llm_model or cfg["model"]
+        self.batch_size = batch_size
+    
+    def extract_triples_batch(self, documents: List[Dict]) -> List[List[Dict]]:
+        all_results = []
+        
+        # Process in batches
+        for i in range(0, len(documents), self.batch_size):
+            batch = documents[i:i + self.batch_size]
+            prompt = self._create_batch_prompt(batch)
+            logger.info(f"🔄 Processing batch {i//self.batch_size + 1} ({len(batch)} docs)")
+            
+            try:
+                # Backend Agnostic Call
+                response_text = self._call_llm(prompt)
+                
+                # Parse response - expecting pure JSON
+                # Clean markdown
+                response_text = response_text.replace("```json", "").replace("```", "").strip()
+                result = json.loads(response_text)
+                
+                # Normalize result structure
+                if "documents" in result:
+                     all_results.extend(result['documents'])
+                else:
+                     logger.warning("Batch response format incorrect")
+                
+            except Exception as e:
+                logger.error(f"❌ Batch processing failed: {e}")
+                # Fallback? Not implemented to keep clean
+        
+        return all_results
+    
+    def _call_llm(self, prompt):
+        if self.backend == "ollama":
+            payload = {
+                "model": self.model,
+                "prompt": prompt,
+                "stream": False,
+                "format": "json"
+            }
+            resp = requests.post("http://localhost:11434/api/generate", json=payload)
+            if resp.status_code == 200:
+                return resp.json().get("response", "")
+        # Gemini shim would go here
+        return ""
+
+    def _create_batch_prompt(self, documents: List[Dict]) -> str:
+        docs_text = ""
+        for i, doc in enumerate(documents):
+            # doc is {title, content, id}
+            docs_text += f"""
+DOCUMENT_{i}:
+ID: {doc['title']}
+CONTENT: {doc['content'][:1500]} 
+"""
+        
+        prompt = f"""Extract knowledge graph triples from these documents.
+{docs_text}
+
+Output JSON format:
+{{
+  "documents": [
+    {{
+      "doc_id": "DOCUMENT_ID",
+      "triples": [
+        {{ "source": "A", "relation": "rel", "target": "B", "evidence": "quote", "confidence": 0.9 }}
+      ]
+    }}
+  ]
+}}
+"""
+        return prompt
+
+
+# ============================================================================
+# 3. TRIPLE VALIDATOR
+# ============================================================================
+
+class TripleValidator:
+    def __init__(self, backend=None, llm_model=None, min_confidence: float = 0.7):
+        cfg = get_llm_config()
+        self.backend = backend or cfg["backend"]
+        self.model = llm_model or cfg["model"]
+        self.min_confidence = min_confidence
+    
+    def validate_batch(self, triples: List[Dict]) -> List[Dict]:
+        # Implementation of simple rule-based filtering for speed
+        validated = []
+        for triple in triples:
+            if not triple.get('evidence'): continue
+            if triple['source'] == triple['target']: continue
+            validated.append(triple)
+        return validated
+
+
+# ============================================================================
+# 4. ENHANCED PIPELINE RUNNER
+# ============================================================================
+
+class EnhancedPipeline:
+    def __init__(self, project_name="default"):
+        self.project_name = project_name
+        self.updater = IncrementalGraphUpdater(project_name)
+        self.cartographer = BatchCartographer()
+        self.validator = TripleValidator()
+        self.scout = Scout(project_name=project_name)
+    
+    def process_new_topics(self, topics: List[str]):
+        # Get only new topics
+        new_topics = self.updater.get_new_entities(topics)
+        
+        if not new_topics:
+            logger.info("✅ All topics already processed!")
+            return
+        
+        logger.info(f"🔄 Processing {len(new_topics)} new topics...")
+        
+        # Scout phase
+        documents = []
+        for topic in new_topics:
+            # Use Scout's wiki search
+            results = self.scout._search_wikipedia(topic, max_results=1)
+            if results:
+                doc = results[0]
+                # Fetch full content via trafilatura if needed, or use summary
+                # For batch speed, summary might be enough, but let's stick to content
+                path = self.scout.fetch_and_save(doc['href'], doc['title'])
+                if path:
+                    with open(path, 'r') as f:
+                         documents.append({'title': doc['title'], 'content': f.read()})
+
+        # Cartographer phase (batch extraction)
+        if documents:
+            logger.info("🗺️  Extracting triples (batched)...")
+            extraction_results = self.cartographer.extract_triples_batch(documents)
+            
+            for result in extraction_results:
+                doc_id = result.get('doc_id') # This matches the title we passed
+                triples = result.get('triples', [])
+                
+                # Validate
+                valid_triples = self.validator.validate_batch(triples)
+                
+                # Add to graph
+                if valid_triples:
+                    self.updater.add_triples(valid_triples, source_doc=doc_id)
+            
+            # Save
+            self.updater.save()
+            logger.info("✅ Pipeline complete!")
+
+if __name__ == "__main__":
+    pipeline = EnhancedPipeline("apollo_soviet")
+    pipeline.process_new_topics(["Wernher von Braun"])

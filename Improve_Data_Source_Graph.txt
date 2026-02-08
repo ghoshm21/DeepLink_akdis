@@ -1,0 +1,110 @@
+Here are the best Open Source (Free & Self-Hosted) alternatives on GitHub that fit perfectly into your "Deep Find Connections" architecture.
+
+  Using these will allow you to run the entire pipeline locally without paying for API credits (except for the LLM itself, which you are already handling via Ollama/Gemini).
+
+  1. Hunter Agent Upgrade: Crawl4AI (Best Firecrawl Alternative)
+  Repository: unclecode/crawl4ai
+   * What it does: It is an open-source, LLM-friendly web crawler that renders JavaScript-heavy websites (like Chrome) and converts them into clean Markdown.
+   * Why for you: It is a drop-in replacement for your Trafilatura + Selenium logic. It handles the complex "cleaning" automatically, giving your ExtractorAgent much higher quality input.
+   * Integration:
+   1     pip install crawl4ai
+
+   1     from crawl4ai import AsyncWebCrawler
+   2     # Returns clean markdown immediately
+   3     async with AsyncWebCrawler() as crawler:
+   4         result = await crawler.arun(url="https://example.com")
+   5         print(result.markdown)
+
+  2. Scout Agent Upgrade: SearXNG (Best Serper/Google Alternative)
+  Repository: searxng/searxng
+   * What it does: A free, privacy-respecting metasearch engine. It aggregates results from Google, Bing, Brave, Reddit, Wikipedia, and 70+ others into a single JSON response.
+   * Why for you: You can self-host this (using Docker) on your machine.
+       * Cost: $0.
+       * Limits: None (it's your own server).
+       * Benefit: You stop getting 429 errors from GDELT or Google Free Tier because SearXNG rotates engines for you.
+   * Integration:
+       1. Run with Docker: docker run -d -p 8080:8080 searxng/searxng
+       2. Update ScoutAgent to query http://localhost:8080/search?q=...&format=json.
+
+  3. Extractor/Theorist Inspiration: Microsoft GraphRAG
+  Repository: microsoft/graphrag
+   * What it does: This is the current state-of-the-art for "Text-to-Graph". Instead of just extracting "A->B", it uses Community Detection to find "Clusters of Meaning".
+   * Why for you: Your JanitorAgent tries to do clustering using embeddings. GraphRAG does this natively. Looking at their code (specifically the "Leiden Algorithm" implementation) could
+     give you ideas on how to make your Janitor 10x smarter at finding "hidden narratives" in your graph.
+
+  4. Full Agent Inspiration: Stanford STORM
+  Repository: stanford-oval/storm
+   * What it does: An LLM system that writes "Wikipedia-style" articles from scratch.
+   * Why for you: Your AnalystAgent writes a report. STORM has a very advanced "Pre-writing" phase where it outlines the article, asks clarifying questions, and then searches. You could
+     adapt their "Perspective-Guided Question Asking" module to make your TheoristAgent much smarter.
+
+  Recommendation for Immediate Action
+   1. Install `crawl4ai`: Replace your _download_content logic in ScoutAgent with it. This is a 10-minute code change that dramatically improves extraction quality.
+   2. Spin up `SearXNG`: If you have Docker, run it. It solves your "Google Rate Limit" problem forever.
+
+
+Recommended Data Sources for Deep Connection Finder                                                                                                                                         
+                                                                                                                                                                                              
+  Tier 1: Free, High-Impact (Integrate First)                                                                                                                                                 
+  ┌─────────────────────┬──────────────────┬────────────────────┬───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐ 
+  │       Service       │     Category     │        Cost        │                                                       What You Get                                                        │ 
+  ├─────────────────────┼──────────────────┼────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+  │ SEC EDGAR           │ Corporate/Legal  │ $0                 │ All SEC filings since 1993, full-text search, no API key needed. Find disclosed relationships, board members,             │ 
+  │                     │                  │                    │ subsidiaries.                                                                                                             │ 
+  ├─────────────────────┼──────────────────┼────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+  │ OpenSanctions       │ Sanctions/PEP    │ $0                 │ Sanctions lists, politically exposed persons from 322 global sources. Self-host with Docker (yente) for unlimited         │ 
+  │                     │                  │ (non-commercial)   │ queries.                                                                                                                  │ 
+  ├─────────────────────┼──────────────────┼────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+  │ ICIJ Offshore Leaks │ Entity Database  │ $0                 │ 810K+ offshore companies from Panama/Paradise/Pandora Papers. REST + Reconciliation API.                                  │ 
+  ├─────────────────────┼──────────────────┼────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+  │ Wikidata SPARQL     │ Entity           │ $0                 │ Millions of structured entities. Disambiguate names, find known connections via SPARQL queries.                           │ 
+  │                     │ Enrichment       │                    │                                                                                                                           │ 
+  ├─────────────────────┼──────────────────┼────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+  │ CourtListener       │ Legal            │ $0                 │ 500M+ federal/state court records, party/attorney data, webhooks for real-time updates.                                   │ 
+  ├─────────────────────┼──────────────────┼────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+  │ OpenAlex            │ Academic         │ $0 (100K/day)      │ 260M+ works, author affiliations, funding data. Find research/institutional connections.                                  │ 
+  ├─────────────────────┼──────────────────┼────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+  │ LegiScan            │ Legislative      │ $0 (30K/month)     │ All 50 US states + Congress. Bill sponsors, lobbying connections.                                                         │ 
+  ├─────────────────────┼──────────────────┼────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+  │ Federal Register    │ Government       │ $0                 │ Rules, executive orders, regulatory actions since 1994. No API key needed.                                                │ 
+  │ API                 │                  │                    │                                                                                                                           │ 
+  ├─────────────────────┼──────────────────┼────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+  │ OFAC Sanctions      │ Sanctions        │ $0                 │ US Treasury SDN list. Downloadable, cross-reference investigated entities.                                                │ 
+  ├─────────────────────┼──────────────────┼────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+  │ OCCRP Aleph         │ Investigations   │ $0 (apply)         │ 400M+ documents including Panama Papers. Apply for journalist/researcher access.                                          │ 
+  └─────────────────────┴──────────────────┴────────────────────┴───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ 
+  ---                                                                                                                                                                                         
+  Tier 2: Cheap, Fill Search Gaps                                                                                                                                                             
+  ┌─────────────┬─────────────────┬──────────────────────┬──────────────────────────────────────────────────────────────────────────────────┐                                                 
+  │   Service   │    Category     │         Cost         │                                   What You Get                                   │                                                 
+  ├─────────────┼─────────────────┼──────────────────────┼──────────────────────────────────────────────────────────────────────────────────┤                                                 
+  │ Serper      │ Google Search   │ ~$1/1K queries       │ Cheapest Google SERP API. 2,500 free queries on signup.                          │                                                 
+  ├─────────────┼─────────────────┼──────────────────────┼──────────────────────────────────────────────────────────────────────────────────┤                                                 
+  │ DataForSEO  │ Multi-Engine    │ $0.60/1K queries     │ Google + Bing + Yahoo. $50 minimum deposit, no expiry.                           │                                                 
+  ├─────────────┼─────────────────┼──────────────────────┼──────────────────────────────────────────────────────────────────────────────────┤                                                 
+  │ Tavily      │ AI Search       │ 1K free/month        │ Returns LLM-ready structured content with citations. LangChain native.           │                                                 
+  ├─────────────┼─────────────────┼──────────────────────┼──────────────────────────────────────────────────────────────────────────────────┤                                                 
+  │ Exa         │ Semantic Search │ $10 free credit      │ Neural search finds conceptually related connections that keyword search misses. │                                                 
+  ├─────────────┼─────────────────┼──────────────────────┼──────────────────────────────────────────────────────────────────────────────────┤                                                 
+  │ Newsdata.io │ News            │ 200 credits/day free │ 87K+ sources, 206 countries.                                                     │                                                 
+  └─────────────┴─────────────────┴──────────────────────┴──────────────────────────────────────────────────────────────────────────────────┘                                                 
+  ---                                                                                                                                                                                         
+  Best Bang for Buck                                                                                                                                                                          
+                                                                                                                                                                                              
+  A $0/month setup using all free tiers gives you:                                                                                                                                            
+                                                                                                                                                                                              
+  - Web Search: DuckDuckGo + Brave (2K/month) + Serper (2.5K one-time) + GDELT                                                                                                                
+  - Corporate: SEC EDGAR + OpenCorporates (apply for free access)                                                                                                                             
+  - Legal: CourtListener + Federal Register + LegiScan (30K/month)                                                                                                                            
+  - Entity Screening: OpenSanctions + OFAC + ICIJ Offshore Leaks                                                                                                                              
+  - Enrichment: Wikidata + OpenAlex (100K/day)                                                                                                                                                
+  - Investigations: OCCRP Aleph (apply)                                                                                                                                                       
+                                                                                                                                                                                              
+  If you add a one-time $50 deposit to DataForSEO or Serper, you get ~50-80K additional Google searches that will last months.                                                                
+                                                                                                                                                                                              
+  ---                                                                                                                                                                                         
+  Top 3 I'd Integrate First                                                                                                                                                                   
+                                                                                                                                                                                              
+  1. SEC EDGAR - Free, no API key, essential for any entity with US corporate ties. Add a _search_sec method to ScoutAgent.                                                                   
+  2. OpenSanctions (yente) - Self-host with Docker, unlimited queries. Add as a validation layer in JudgeAgent to flag sanctioned/PEP entities.                                               
+  3. Wikidata SPARQL - Free, no key. Use it in the Janitor for entity disambiguation and in the Observer to discover pre-existing known connections.    

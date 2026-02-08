@@ -1,0 +1,561 @@
+"""
+Deep Connection Analysis Suite for Knowledge Graphs
+Analyzes .gexf files to find non-obvious multi-hop connections
+"""
+
+import networkx as nx
+from pathlib import Path
+from datetime import datetime
+from typing import List, Dict, Tuple, Any
+import json
+from collections import defaultdict
+import re
+import os
+from src.config import CONFIG
+
+class DeepConnectionAnalyzer:
+    """Main analyzer class for discovering deep connections in knowledge graphs"""
+    
+    def __init__(self, project_name="default"):
+        self.project_name = project_name
+        self.graph_path = Path(os.path.join("data", project_name, "graph", "knowledge_graph.gexf"))
+        
+        if not self.graph_path.exists():
+            print(f"⚠️  Graph not found at {self.graph_path}")
+            self.G = nx.DiGraph()
+        else:
+            self.G = nx.read_gexf(str(self.graph_path))
+            
+        self.results = {
+            'multi_hop_paths': [],
+            'contradictions': [],
+            'hub_analysis': {},
+            'temporal_patterns': [],
+            'insights': []
+        }
+        
+    def clean_graph(self, noise_keywords: List[str] = None):
+        """Remove unrelated nodes from the graph"""
+        if noise_keywords is None:
+            # Load from config
+            noise_keywords = CONFIG.get("analysis", {}).get("noise_keywords", [])
+        
+        removed_nodes = []
+        for node in list(self.G.nodes()):
+            node_str = str(node)
+            # Check Chinese characters or specific keywords
+            if any(keyword in node_str for keyword in noise_keywords) or not node_str.isascii():
+                self.G.remove_node(node)
+                removed_nodes.append(node)
+        
+        print(f"🧹 Cleaned {len(removed_nodes)} noise nodes")
+        return removed_nodes
+    
+    def find_multi_hop_paths(
+        self, 
+        source: str, 
+        target: str, 
+        max_length: int = 5,
+        min_confidence: float = 0.5
+    ) -> List[Dict]:
+        """
+        Find all paths between source and target nodes
+        Returns paths with confidence scores and narratives
+        """
+        if source not in self.G.nodes() or target not in self.G.nodes():
+            print(f"⚠️  Node not found: {source} or {target}")
+            return []
+        
+        try:
+            # Convert to undirected for broader pathfinding if needed, 
+            # but keep directed for causality. Let's try directed first.
+            paths = list(nx.all_simple_paths(self.G, source, target, cutoff=max_length))
+            
+            # If no directed paths, try undirected
+            if not paths:
+                 paths = list(nx.all_simple_paths(self.G.to_undirected(), source, target, cutoff=max_length))
+                 
+        except nx.NetworkXNoPath:
+            print(f"No path exists between {source} and {target}")
+            return []
+        
+        scored_paths = []
+        for path in paths:
+            path_data = self._score_path(path)
+            if path_data['confidence'] >= min_confidence:
+                scored_paths.append(path_data)
+        
+        # Sort by confidence
+        scored_paths.sort(key=lambda x: x['confidence'], reverse=True)
+        return scored_paths
+    
+    def _score_path(self, path: List[str]) -> Dict:
+        """Calculate confidence score and generate narrative for a path"""
+        confidence = 1.0
+        edges_info = []
+        
+        for i in range(len(path) - 1):
+            source_node = path[i]
+            target_node = path[i + 1]
+            
+            # Get edge data (handle both directions if undirected was used)
+            edge_data = {}
+            if self.G.has_edge(source_node, target_node):
+                edge_data = self.G.edges[source_node, target_node]
+            elif self.G.has_edge(target_node, source_node):
+                edge_data = self.G.edges[target_node, source_node]
+            
+            relation = edge_data.get('label', 'LINKED_TO')
+            evidence = edge_data.get('title', 'No evidence provided')
+            
+            # Simple confidence scoring
+            # Penalize longer paths and unknown relations
+            edge_confidence = 0.85 if relation != 'LINKED_TO' else 0.6
+            confidence *= edge_confidence
+            
+            edges_info.append({
+                'source': source_node,
+                'target': target_node,
+                'relation': relation,
+                'evidence': evidence[:200],  # Truncate long evidence
+                'confidence': edge_confidence
+            })
+        
+        return {
+            'path': path,
+            'length': len(path),
+            'confidence': round(confidence, 3),
+            'edges': edges_info,
+            'narrative': self._generate_narrative(path, edges_info)
+        }
+    
+    def _generate_narrative(self, path: List[str], edges: List[Dict]) -> str:
+        """Generate human-readable narrative from path"""
+        narrative_parts = [f"**{path[0]}**"]
+        
+        for edge in edges:
+            relation = edge['relation']
+            target = edge['target']
+            narrative_parts.append(f"--[{relation}]--> **{target}**")
+        
+        return " ".join(narrative_parts)
+    
+    def detect_contradictions(self) -> List[Dict]:
+        """Find contradictory claims in the graph"""
+        contradictions = []
+        
+        # Group edges by (source, target) pairs
+        edge_groups = defaultdict(list)
+        for source, target, data in self.G.edges(data=True):
+            edge_groups[(source, target)].append(data)
+        
+        # Check for conflicting relations
+        for (source, target), edges in edge_groups.items():
+            if len(edges) > 1:
+                relations = [e.get('label', 'UNKNOWN') for e in edges]
+                if len(set(relations)) > 1:  # Different relations exist
+                    contradictions.append({
+                        'source': source,
+                        'target': target,
+                        'conflicting_claims': [
+                            {
+                                'relation': e.get('label'),
+                                'evidence': e.get('title', '')[:200],
+                                'source_doc': e.get('source_id', 'Unknown')
+                            }
+                            for e in edges
+                        ]
+                    })
+        
+        # Semantic contradictions
+        opposing_patterns = CONFIG.get("analysis", {}).get("opposing_patterns", [])
+        
+        for source in self.G.nodes():
+            outgoing = list(self.G.out_edges(source, data=True))
+            
+            for i, (_, target1, data1) in enumerate(outgoing):
+                for _, target2, data2 in outgoing[i+1:]:
+                    if target1 == target2:  # Same target
+                        rel1 = data1.get('label', '').lower()
+                        rel2 = data2.get('label', '').lower()
+                        
+                        # Check if relations are semantic opposites
+                        for pos, neg in opposing_patterns:
+                            if (pos in rel1 and neg in rel2) or (neg in rel1 and pos in rel2):
+                                contradictions.append({
+                                    'source': source,
+                                    'target': target1,
+                                    'type': 'semantic_opposition',
+                                    'conflicting_claims': [
+                                        {
+                                            'relation': data1.get('label'),
+                                            'evidence': data1.get('title', '')[:200]
+                                        },
+                                        {
+                                            'relation': data2.get('label'),
+                                            'evidence': data2.get('title', '')[:200]
+                                        }
+                                    ]
+                                })
+        
+        return contradictions
+    
+    def analyze_centrality(self) -> Dict[str, Any]:
+        """Calculate hub nodes using multiple centrality metrics"""
+        
+        print("🔍 Calculating centrality metrics...")
+        
+        # Degree centrality
+        degree_cent = nx.degree_centrality(self.G)
+        
+        # Betweenness centrality (key connectors)
+        try:
+            betweenness_cent = nx.betweenness_centrality(self.G)
+        except:
+            betweenness_cent = {n:0 for n in self.G.nodes()}
+        
+        # PageRank (importance based on connections)
+        try:
+            pagerank = nx.pagerank(self.G)
+        except:
+             pagerank = {n:0 for n in self.G.nodes()}
+        
+        # Combine metrics
+        combined_scores = {}
+        for node in self.G.nodes():
+            combined_scores[node] = {
+                'degree': round(degree_cent.get(node, 0), 3),
+                'betweenness': round(betweenness_cent.get(node, 0), 3),
+                'pagerank': round(pagerank.get(node, 0), 3),
+                'connections': self.G.degree(node),
+                'in_degree': self.G.in_degree(node),
+                'out_degree': self.G.out_degree(node)
+            }
+            # Composite score
+            combined_scores[node]['composite'] = round(
+                degree_cent.get(node, 0) * 0.3 +
+                betweenness_cent.get(node, 0) * 0.4 +
+                pagerank.get(node, 0) * 0.3,
+                3
+            )
+        
+        # Get top hubs
+        top_hubs = sorted(
+            combined_scores.items(),
+            key=lambda x: x[1]['composite'],
+            reverse=True
+        )[:15]
+        
+        return {
+            'all_scores': combined_scores,
+            'top_hubs': top_hubs
+        }
+    
+    def find_temporal_patterns(self) -> List[Dict]:
+        """Extract temporal patterns from node/edge attributes"""
+        temporal_data = []
+        
+        # Extract years from node names and edge evidence
+        year_pattern = r'\b(19|20)\d{2}\b'
+        
+        for node in self.G.nodes():
+            years = re.findall(year_pattern, str(node))
+            if years:
+                temporal_data.append({
+                    'year': years[0],
+                    'entity': node,
+                    'type': 'node'
+                })
+        
+        for source, target, data in self.G.edges(data=True):
+            evidence = data.get('title', '')
+            years = re.findall(year_pattern, evidence)
+            if years:
+                temporal_data.append({
+                    'year': years[0],
+                    'source': source,
+                    'target': target,
+                    'relation': data.get('label'),
+                    'type': 'edge'
+                })
+        
+        # Sort by year
+        temporal_data.sort(key=lambda x: x['year'])
+        
+        return temporal_data
+    
+    def generate_insights(self) -> List[Dict]:
+        """Generate high-level insights from graph patterns"""
+        insights = []
+        
+        # Insight 1: Identify feedback loops (cycles)
+        try:
+            cycles = list(nx.simple_cycles(self.G))
+            if cycles:
+                insights.append({
+                    'type': 'Feedback Loops Detected',
+                    'finding': f"Found {len(cycles)} circular dependency chains",
+                    'examples': [' → '.join(cycle[:4]) + '...' for cycle in cycles[:3]],
+                    'implication': 'These cycles suggest mutually reinforcing factors that could create escalation dynamics'
+                })
+        except:
+            pass
+        
+        # Insight 2: Isolated clusters
+        if not nx.is_weakly_connected(self.G):
+            components = list(nx.weakly_connected_components(self.G))
+            insights.append({
+                'type': 'Disconnected Topics',
+                'finding': f"Graph has {len(components)} separate topic clusters",
+                'examples': [list(comp)[:3] for comp in components if len(comp) > 2],
+                'implication': 'These topics are not connected in current data - potential research gap'
+            })
+        
+        # Insight 3: Heavily connected pairs
+        strong_pairs = []
+        for source in self.G.nodes():
+            for target in self.G.nodes():
+                if source != target:
+                    try:
+                        paths = list(nx.all_simple_paths(self.G, source, target, cutoff=2))
+                        if len(paths) > 3:  # Multiple paths between same nodes
+                            strong_pairs.append((source, target, len(paths)))
+                    except:
+                        continue
+        
+        if strong_pairs:
+            strong_pairs.sort(key=lambda x: x[2], reverse=True)
+            insights.append({
+                'type': 'Redundant Connections',
+                'finding': f"Found {len(strong_pairs)} node pairs with multiple connecting paths",
+                'examples': [f"{s} ↔ {t} ({n} paths)" for s, t, n in strong_pairs[:5]],
+                'implication': 'High redundancy suggests these relationships are well-documented and central to the story'
+            })
+        
+        return insights
+    
+    def identify_research_gaps(self) -> List[Dict]:
+        """Identify nodes that need more research based on structural imbalances"""
+        gaps = []
+        
+        # Calculate degrees
+        in_degrees = dict(self.G.in_degree())
+        out_degrees = dict(self.G.out_degree())
+        
+        # 1. Information Sinks (High In, Low Out)
+        # We know a lot about what affects these, but not what they affect.
+        for node in self.G.nodes():
+            i_d = in_degrees.get(node, 0)
+            o_d = out_degrees.get(node, 0)
+            
+            if i_d > 3 and o_d == 0:
+                gaps.append({
+                    'type': 'Dead End / Sink',
+                    'node': node,
+                    'reason': f"Influenced by {i_d} factors, but has 0 known consequences. What happens next?",
+                    'query_suggestion': f"impact of {node}"
+                })
+        
+        # 2. Information Sources (High Out, Low In)
+        # We know these cause things, but we don't know their root causes.
+        for node in self.G.nodes():
+            i_d = in_degrees.get(node, 0)
+            o_d = out_degrees.get(node, 0)
+            
+            if o_d > 3 and i_d == 0:
+                gaps.append({
+                    'type': 'Root Cause Unknown',
+                    'node': node,
+                    'reason': f"Causes {o_d} outcomes, but has 0 known triggers. Why does this happen?",
+                    'query_suggestion': f"causes of {node}"
+                })
+                
+        # 3. Bridge Gaps (Nodes that should connect clusters but don't)
+        # (Simplified heuristic: Check for specific entity types if labeled, otherwise skip)
+        
+        return gaps
+
+    def run_full_analysis(self, queries: List[Tuple[str, str]] = None):
+        """Run complete analysis suite"""
+        print("=" * 60)
+        print("🔬 DEEP CONNECTION ANALYSIS")
+        print("=" * 60)
+        
+        # Clean graph
+        self.clean_graph()
+        
+        # Hub analysis
+        print("\n📊 Analyzing hub nodes...")
+        self.results['hub_analysis'] = self.analyze_centrality()
+        if self.results['hub_analysis']['top_hubs']:
+             print(f"✓ Top hub: {self.results['hub_analysis']['top_hubs'][0][0]}")
+        
+        # Contradiction detection
+        print("\n⚠️  Detecting contradictions...")
+        self.results['contradictions'] = self.detect_contradictions()
+        print(f"✓ Found {len(self.results['contradictions'])} contradictions")
+        
+        # Research Gaps
+        print("\n❓ Identifying research gaps...")
+        self.results['research_gaps'] = self.identify_research_gaps()
+        print(f"✓ Found {len(self.results['research_gaps'])} potential gaps")
+        
+        # Temporal patterns
+        print("\n📅 Extracting temporal patterns...")
+        self.results['temporal_patterns'] = self.find_temporal_patterns()
+        print(f"✓ Found {len(self.results['temporal_patterns'])} temporal markers")
+        
+        # Multi-hop paths (if queries provided)
+        if queries:
+            print("\n🔗 Finding multi-hop paths...")
+            for source, target in queries:
+                paths = self.find_multi_hop_paths(source, target)
+                if paths:
+                    self.results['multi_hop_paths'].append({
+                        'query': f"{source} → {target}",
+                        'paths': paths
+                    })
+                    print(f"✓ {source} → {target}: {len(paths)} paths found")
+        
+        # Generate insights
+        print("\n💡 Generating insights...")
+        self.results['insights'] = self.generate_insights()
+        print(f"✓ Generated {len(self.results['insights'])} insights")
+        
+        return self.results
+    
+    def export_markdown_report(self, output_path: str = None):
+        """Generate detailed markdown investigation report"""
+        if output_path is None:
+             output_path = os.path.join("data", self.project_name, "reports", "deep_analysis.md")
+             
+        report = f"""# DEEP CONNECTION ANALYSIS REPORT
+**Generated:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}  
+**Graph:** {self.graph_path.name}  
+**Nodes:** {self.G.number_of_nodes()} | **Edges:** {self.G.number_of_edges()}
+
+---
+
+## 🎯 Executive Summary
+
+This report analyzes a knowledge graph to discover non-obvious connections and patterns that emerge from multi-hop reasoning across {self.G.number_of_edges()} evidence-backed relationships.
+
+---
+
+## 📊 Hub Node Analysis
+
+The following nodes are central to the knowledge graph based on connectivity and betweenness metrics:
+
+"""
+        # Add top hubs
+        for i, (node, metrics) in enumerate(self.results['hub_analysis']['top_hubs'][:10], 1):
+            report += f"""
+### {i}. {node}
+- **Connections:** {metrics['connections']} ({metrics['in_degree']} in, {metrics['out_degree']} out)
+- **Betweenness Centrality:** {metrics['betweenness']} (bridge importance)
+- **PageRank:** {metrics['pagerank']} (overall importance)
+- **Composite Score:** {metrics['composite']}
+"""
+        
+        # Add Research Gaps
+        if self.results.get('research_gaps'):
+            report += "\n\n---\n\n## ❓ Research Gaps Identified\n\n"
+            report += "The following areas need more investigation based on structural analysis:\n\n"
+            
+            for gap in self.results['research_gaps'][:5]:
+                 report += f"- **{gap['node']}** ({gap['type']})\n"
+                 report += f"  - *Reason:* {gap['reason']}\n"
+                 report += f"  - *Suggestion:* Search for `{gap['query_suggestion']}`\n"
+            report += "\n"
+
+        # Add multi-hop paths
+        if self.results['multi_hop_paths']:
+            report += "\n\n---\n\n## 🔗 Multi-Hop Connection Paths\n\n"
+            report += "These paths reveal non-obvious connections requiring 3+ steps of reasoning:\n\n"
+            
+            for query_result in self.results['multi_hop_paths']:
+                report += f"\n### Query: {query_result['query']}\n\n"
+                
+                for i, path_data in enumerate(query_result['paths'][:3], 1):
+                    report += f"**Path {i}** (Confidence: {path_data['confidence']})\n\n"
+                    report += f"{path_data['narrative']}\n\n"
+                    
+                    # Add evidence snippets
+                    report += "**Evidence Trail:**\n"
+                    for edge in path_data['edges']:
+                        report += f"- *{edge['source']} → {edge['target']}*: {edge['evidence']}\n"
+                    report += "\n"
+        
+        # Add contradictions
+        if self.results['contradictions']:
+            report += "\n\n---\n\n## ⚠️ Contradictions Detected\n\n"
+            
+            for i, conflict in enumerate(self.results['contradictions'][:5], 1):
+                report += f"### Contradiction {i}: {conflict['source']} → {conflict['target']}\n\n"
+                report += "**Conflicting Claims:**\n\n"
+                
+                for claim in conflict['conflicting_claims']:
+                    report += f"- **{claim['relation']}**: {claim['evidence']}\n"
+                    if 'source_doc' in claim:
+                        report += f"  - *Source: {claim['source_doc']}*\n"
+                report += "\n"
+        
+        # Add insights
+        if self.results['insights']:
+            report += "\n\n---\n\n## 💡 Key Insights\n\n"
+            
+            for insight in self.results['insights']:
+                report += f"### {insight['type']}\n\n"
+                report += f"**Finding:** {insight['finding']}\n\n"
+                if insight.get('examples'):
+                    report += "**Examples:**\n"
+                    for example in insight['examples'][:3]:
+                        report += f"- {example}\n"
+                    report += "\n"
+                report += f"**Implication:** {insight['implication']}\n\n"
+        
+        # Write report
+        output_file = Path(output_path)
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        output_file.write_text(report, encoding='utf-8')
+        print(f"\n✅ Report exported to: {output_path}")
+        
+        return report
+
+if __name__ == "__main__":
+    import questionary
+    
+    # 1. Project Selection
+    existing_projects = [d for d in os.listdir("data") if os.path.isdir(os.path.join("data", d))] if os.path.exists("data") else []
+    
+    if not existing_projects:
+        print("No projects found in data/ directory.")
+    else:
+        project_name = questionary.select(
+            "Which project would you like to analyze?",
+            choices=existing_projects
+        ).ask()
+        
+        if project_name:
+            # Initialize analyzer
+            analyzer = DeepConnectionAnalyzer(project_name)
+            
+            # Run full analysis
+            # In a real CLI, we might ask for source/target, 
+            # but for now we run the general suite
+            results = analyzer.run_full_analysis()
+            
+            # Export report
+            report_path = os.path.join("data", project_name, "reports", "deep_analysis.md")
+            analyzer.export_markdown_report(report_path)
+            
+            # Also save raw JSON results
+            json_path = os.path.join("data", project_name, "reports", "analysis_results.json")
+            with open(json_path, "w", encoding="utf-8") as f:
+                json.dump(results, f, indent=2, ensure_ascii=False)
+            
+            print("\n" + "="*60)
+            print("✅ Analysis complete!")
+            print("="*60)
+            print(f"📄 Markdown report: {report_path}")
+            print(f"📊 JSON results: {json_path}")
