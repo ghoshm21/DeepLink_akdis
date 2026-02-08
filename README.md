@@ -15,7 +15,7 @@
 
 *Every investigation generates an interactive, force-directed Knowledge Graph (`.html`), allowing you to explore connections dynamically.*
 
-*(Placeholder for Screenshot: Imagine a graph connecting 'Elon Musk' -> 'Andreessen Horowitz' -> 'Crypto Markets' -> 'Dogecoin')*
+![Deep Map Visualization](docs/images/graph_demo.gif)
 
 ---
 
